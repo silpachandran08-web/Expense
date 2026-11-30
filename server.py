@@ -148,6 +148,7 @@ SKIPPED_SCHEMA = 'CREATE TABLE IF NOT EXISTS skipped_sms (delivery_id BIGINT PRI
 SECRET = re.compile(r'\b(?:otp|one[- ]time|verification|passcode|password|pin)\b|رمز|كلمة المرور', re.I)
 IGNORED = 'Ignored'  # a category like any other, except it never counts toward totals
 OWN_TRANSFER = 'Own transfer'  # money moved between your own accounts: not spending, not income
+SENT_HOME = 'Sent home'  # your money moved into another currency (SAR → INR): spent from this currency's view, so it counts
 NOT_COUNTED = {IGNORED, OWN_TRANSFER}
 # Advert senders: Saudi rules put "AD" on promotional sender names ("Mobily-AD"); Indian promotional ones end in "-P".
 # A phone can forward every message it gets (iPhone: "Message Contains" a space). Chats and anything without an amount in
@@ -391,9 +392,10 @@ def transactions(db, month=None, currency=None):
     saved = {r['merchant']: r['category'] for r in db.run('SELECT merchant, category FROM merchant_categories')}
     by_wording = {k: c for k, c in saved.items() if k.startswith(WORDING)}
     for_merchant = rule_finder({k: c for k, c in saved.items() if not k.startswith(WORDING)})
-    # A name you marked Own transfer ('harish mohan') covers its other spellings ('harish vilavankattil mohan'): 2 words in common.
-    own_names = [set(k.split()) for k, c in saved.items() if c == OWN_TRANSFER and not k.startswith(WORDING) and len(k.split()) >= 2]
-    you = lambda m: OWN_TRANSFER if any(len(n & set(m.lower().split())) >= 2 for n in own_names) else None
+    # A transfer to a person you categorized ('harish mohan') covers their other spellings ('harish vilavankattil mohan'):
+    # 2 words in common. Transfers only, so 'jarir book store' never takes 'jarir medical store''s category.
+    people = [(set(k.split()), c) for k, c in saved.items() if not k.startswith(WORDING) and len(k.split()) >= 2]
+    same_person = lambda m: next((c for n, c in people if len(n & set(m.lower().split())) >= 2), None)
     overrides = {r['txn_id']: r['category'] for r in db.run('SELECT txn_id, category FROM txn_categories')}
     friends = {r['txn_id']: r for r in db.run('SELECT txn_id, friend, theirs_minor, settled FROM txn_friends')}
     peers = {r['txn_id']: r for r in db.run('SELECT * FROM peer_links WHERE blocked = 0')}
@@ -436,6 +438,8 @@ def transactions(db, month=None, currency=None):
     removed = {a['name'] for a in mine if a['hidden']}
     linked = links(rows, acct, overrides, [(r['debit_id'], r['credit_id']) for r in db.run('SELECT * FROM txn_links')])
     own |= set(linked)
+    by_id = {r['id']: r for r in rows}
+    sent_home = {i for i, j in linked.items() if by_id[i]['direction'] == 'debit' and by_id[i]['currency'] != by_id[j]['currency']}
     result = []
     for r in rows:
         if (month and not r['received_at'].startswith(month)) or (currency and r['currency'] != currency):
@@ -451,8 +455,8 @@ def transactions(db, month=None, currency=None):
             'account': acct[r['id']], 'statement': bool(r['statement_id']), 'linked': linked.get(r['id']), 'fixed': r['id'] in overrides,
             'friend': f['friend'] if f else '', 'theirs': theirs / 100, 'settled': bool(f and f['settled']),
             'peer': {'who': peers[r['id']]['who'], 'account': peers[r['id']]['their_account'], 'day': peers[r['id']]['their_day']} if r['id'] in peers else None,
-            'category': overrides.get(r['id']) or (IGNORED if acct[r['id']] in removed else None) or (OWN_TRANSFER if r['id'] in own else None)
-                        or (merchant and (for_merchant(merchant) or you(merchant)))
+            'category': overrides.get(r['id']) or (IGNORED if acct[r['id']] in removed else None) or (SENT_HOME if r['id'] in sent_home else OWN_TRANSFER if r['id'] in own else None)
+                        or (merchant and (for_merchant(merchant) or (TRANSFER.search(r['body']) and same_person(merchant))))
                         or (not merchant and by_wording.get(wording(r['body'])))
                         or (r['id'] in peers and 'Family')
                         or (r['id'] not in own and is_pay(r) and not REFUND.search(r['body']) and 'Salary')
@@ -1572,7 +1576,7 @@ def summary(db, month=None, currency=None, every=None):
         'top_merchants': dict(list(major(by_merchant).items())[:10]),
         'by_account': major(by_account),
         # Choices for the category editor: the built-in ones plus any you invented.
-        'categories': sorted({*json.loads(RULES.read_text(encoding='utf-8')), 'Income', *(t['category'] for t in every)} - {'Uncategorized', *NOT_COUNTED}),
+        'categories': sorted({*json.loads(RULES.read_text(encoding='utf-8')), 'Income', SENT_HOME, *(t['category'] for t in every)} - {'Uncategorized', *NOT_COUNTED}),
         # The month's transactions too (ignored ones included, so they can be un-ignored), in one request.
         'transactions': [t for t in rows if t['received_at'].startswith(month)],
         # Every month's uncategorized ones, newest first, for the "Needs a category" list.

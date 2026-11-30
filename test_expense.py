@@ -171,7 +171,7 @@ class StoreMixin:
         find = lambda start: next(t for t in every if t['body'].startswith(start))
         sms = next(t for t in every if not t['statement'])
         self.assertEqual(sms['account'], 'HDFC')  # its A/c XX5678 is the HDFC account
-        self.assertEqual(find('International transfer')['category'], server.OWN_TRANSFER)  # sent home: not spending
+        self.assertEqual(find('International transfer')['category'], server.SENT_HOME)  # left SAR for India: counts as spent in SAR
         self.assertEqual(find('INWARD REMITTANCE ALRAJHI')['category'], server.OWN_TRANSFER)
         self.assertEqual(find('POS PANDA')['category'], 'Groceries')
         t = server.trail(db)
@@ -220,7 +220,7 @@ class StoreMixin:
         every = server.transactions(db)
         self.assertEqual({t['account'] for t in every}, {'D360', 'IDFCFB · Account •1234'})  # •234, •1234, •951234: one account
         sent = next(t for t in every if t['account'] == 'D360')
-        self.assertEqual((sent['amount'], sent['currency'], sent['category']), (6945.28, 'SAR', server.OWN_TRANSFER))
+        self.assertEqual((sent['amount'], sent['currency'], sent['category']), (6945.28, 'SAR', server.SENT_HOME))
         [j] = server.trail(db)['journeys']
         tree = lambda n: (n['way'], n['account'], n['amount'], [tree(k) for k in n['then']])
         self.assertEqual(tree(j), ('sent', 'D360', 6945.28, [('arrived', 'IDFCFB · Account •1234', 175000.0, [
@@ -595,7 +595,7 @@ class StoreMixin:
         self.assertEqual(pairs, [(2000.0, 45100.0), (5000.0, 112450.0)])
         upi = next(t for t in every if 'RAVI' in t['body'])
         self.assertIsNone(upi['linked'])  # same amount, but weeks later and a UPI payment
-        self.assertEqual(sorted(t['category'] == server.OWN_TRANSFER for t in every), [False, True, True, True, True])
+        self.assertEqual(sorted(t['category'] for t in every), ['Income', 'Own transfer', 'Own transfer', 'Sent home', 'Sent home'])  # SAR side counts; INR arrival doesn't
         flows = server.trail(db)['flows']
         self.assertEqual([(f['count'], f['sent'], f['got']) for f in flows], [(2, {'SAR': 7000.0}, {'INR': 157550.0})])
 
