@@ -691,19 +691,12 @@ def trail(db, first=None, last=None):
     loan_of = lambda t: (why_loan(t) or (None,))[0]
     # Your regular payments from the Plan tab (Parents, Maid…): a payment of exactly that amount, or one you gave
     # that name as its category, went to them.
-    found = db.run("SELECT value FROM settings WHERE key = 'allocations'")
-    regular = [(o['name'].strip(), round(float(o.get('amount') or 0) * 100), o.get('cur') or 'SAR')
-               for o in (json.loads(found[0]['value']).get('others') or [] if found else []) if str(o.get('name') or '').strip()]
+    regular = regular_payments(db)
 
     def why_payee(t):
         if t['direction'] != 'debit' or t['linked'] in by_id or why_loan(t):
             return None
-        for name, minor, cur in regular:
-            if t['category'].lower() == name.lower():
-                return name, f'you marked it {name}'
-            if not t['fixed'] and minor and cur == t['currency'] and round(t['amount'] * 100) == minor:
-                return name, f'exactly your monthly {name} payment'
-        return None
+        return payee(t, regular)
     inside = lambda t: (not first or t['received_at'][:10] >= first) and (not last or t['received_at'][:10] <= last)
     kind_of = lambda name: kinds.get(name) or ('wallet' if WALLETS.search(name) else 'bnpl' if BNPL.search(name)
                                                else 'card' if 'Card' in name else 'bank')
@@ -1458,27 +1451,63 @@ def plan_month(db, month):
     y, m = map(int, month.split('-'))
     previous = f'{y - (m == 1):04d}-{(m - 2) % 12 + 1:02d}'
     rows = lambda mo: db.run('SELECT * FROM plan_actions WHERE month = :m ORDER BY at', m=mo)
-    return {'month': month, 'actions': rows(month), 'previous_month': previous, 'previous': rows(previous), 'found': found_payments(db, month)}
+    return {'month': month, 'actions': rows(month), 'previous_month': previous, 'previous': rows(previous), 'found': found_payments(db, month),
+            'payees': payees(db, month)}
+
+
+def payees(db, month):
+    """Who you paid this month (and last), biggest first: the choices for linking a regular payment by hand."""
+    y, m = map(int, month.split('-'))
+    since = f'{y - (m == 1):04d}-{(m - 2) % 12 + 1:02d}'
+    out = {}
+    for t in transactions(db):
+        if t['direction'] == 'debit' and t['merchant'] and t['received_at'][:7] >= since and t['category'] not in (IGNORED, OWN_TRANSFER):
+            k = (t['merchant'].lower(), t['currency'])
+            if k not in out:
+                out[k] = {'merchant': t['merchant'], 'match': k[0], 'amount': t['amount'], 'currency': t['currency'], 'day': t['received_at'][:10]}
+    return sorted(out.values(), key=lambda p: -p['amount'])[:80]
+
+
+def regular_payments(db):
+    """Your regular payments from the Plan tab (parents, maid, subscriptions…): name, amount, currency, and `match`,
+    the payee you linked it to (lowercase merchant), if you did."""
+    saved = db.run("SELECT value FROM settings WHERE key = 'allocations'")
+    return [{'name': str(o['name']).strip(), 'amount': float(o.get('amount') or 0), 'cur': o.get('cur') or 'SAR', 'match': str(o.get('match') or '').strip().lower()}
+            for o in (json.loads(saved[0]['value']).get('others') or [] if saved else []) if str(o.get('name') or '').strip()]
+
+
+def payee(t, regular):
+    """(name, why) of the regular payment a debit went to, or None. In order: the payee you linked it to; a category
+    you gave it with that name; the payment's name in the merchant at about its amount (or in another currency); its
+    exact amount, only when no other payment has that amount (three ₹15,000 payments to parents aren't guessed)."""
+    m = (t['merchant'] or '').lower()
+    for o in regular:
+        if o['match'] and m == o['match']:
+            return o['name'], f"you linked {t['merchant']} to {o['name']}"
+    for o in regular:
+        if t['category'].lower() == o['name'].lower():
+            return o['name'], f"you marked it {o['name']}"
+    near = lambda o, tol: t['currency'] == o['cur'] and abs(t['amount'] - o['amount']) <= o['amount'] * tol
+    for o in regular:
+        if not o['match'] and any(w in m for w in re.findall(r'[^\W\d_]{4,}', o['name'].lower())) and (near(o, .3) or t['currency'] != o['cur']):
+            return o['name'], f"its name has {o['name']}"
+    same = [o for o in regular if near(o, .02)]
+    if len(same) == 1 and not same[0]['match'] and not t['fixed']:
+        return same[0]['name'], f"exactly your monthly {same[0]['name']} payment"
+    return None
 
 
 def found_payments(db, month, every=None):
-    """Your regular payments (Plan: parents, maid, subscriptions…) found in the month's SMS, so they mark themselves
-    moved: {'o:<name>': the transaction}. A debit naming the payment (a word of 4+ letters in its merchant) at about
-    its amount, or in another currency, wins; then one at its amount (within 2%) in its currency. Each SMS counts once."""
-    saved = db.run("SELECT value FROM settings WHERE key = 'allocations'")
-    others = json.loads(saved[0]['value']).get('others') or [] if saved else []
+    """Your regular payments found in the month's SMS, so they mark themselves moved on the Plan: {'o:<name>': the
+    transaction} (the first SMS `payee` gives to each). Also `candidates`: the month's payments, to link one by hand."""
+    regular = regular_payments(db)
     every = transactions(db) if every is None else every
     out_ = [t for t in every if t['received_at'][:7] == month and t['direction'] == 'debit' and t['category'] not in (IGNORED, OWN_TRANSFER)]
-    used, found = set(), {}
-    near = lambda t, o, tol: t['currency'] == (o.get('cur') or 'SAR') and abs(t['amount'] - float(o.get('amount') or 0)) <= float(o.get('amount') or 0) * tol
-    named = lambda t, o: any(w in (t['merchant'] or '').lower() for w in re.findall(r'[^\W\d_]{4,}', o.get('name', '').lower()))
-    for test in (lambda t, o: named(t, o) and (near(t, o, .3) or t['currency'] != (o.get('cur') or 'SAR')), lambda t, o: near(t, o, .02)):
-        for o in others:
-            key = f"o:{o.get('name')}"
-            t = key not in found and next((t for t in out_ if t['id'] not in used and test(t, o)), None)
-            if t:
-                used.add(t['id'])
-                found[key] = {k: t[k] for k in ('id', 'amount', 'currency', 'merchant', 'received_at')}
+    found = {}
+    for t in reversed(out_):  # oldest first
+        p = payee(t, regular)
+        if p and f'o:{p[0]}' not in found:
+            found[f'o:{p[0]}'] = {**{k: t[k] for k in ('id', 'amount', 'currency', 'merchant', 'received_at')}, 'why': p[1]}
     return found
 
 

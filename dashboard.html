@@ -196,6 +196,8 @@
   .ms-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: rgb(255 255 255 / .15); } .ms-bar i { display: block; height: 100%; }
   .ms-keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; font-size: 12px; color: #E0E7FF; }
   .ms-keys i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .payee-link { margin: -4px 0 8px 44px; font-size: 13px; } .payee-link summary { cursor: pointer; color: var(--accent, #2563eb); padding: 6px 0; }
+  .payee-link select { display: block; width: 100%; margin-top: 4px; min-height: 40px; }
   .ms-warn { display: block; background: var(--warn-soft); color: var(--warn); border-radius: 14px; padding: 12px 14px; font-size: 13px; font-weight: 600; text-decoration: none; }
   .ms-att { background: var(--warn-soft); border-radius: 14px; padding: 0 14px; font-size: 14px; }
   .ms-att summary { cursor: pointer; padding: 11px 0; font-weight: 600; color: var(--warn); }
@@ -1407,7 +1409,8 @@ function salarySection() {
     const note = proof || (rs != null ? `${rupees(rs * 100)}${k === 'emis' ? ', taken automatically' : ''}` : k === 'emis' ? `≈ ${rupees(Math.round(amt * 100 * state.rate))}, taken automatically` : '');
     return `<div class="alloc${done ? ' done' : ''}"><span class="ic" aria-hidden="true">${ic}</span><span class="nm"><b>${esc(name)}</b>` +
       `${note ? `<small>${note}</small>` : ''}</span><span class="v">SAR ${fmt(amt * 100)}</span>` +
-      (f ? '<span class="link" aria-label="Found in your SMS">✓ Found</span>' : got && amt > 0 ? `<button type="button" class="${done ? 'link' : 'btn small'}" data-alloc="${k}" data-amt="${amt}">${done ? '✓ Moved' : 'Moved'}</button>` : '') + '</div>'; };
+      (f ? '<span class="link" aria-label="Found in your SMS">✓ Found</span>' : got && amt > 0 ? `<button type="button" class="${done ? 'link' : 'btn small'}" data-alloc="${k}" data-amt="${amt}">${done ? '✓ Moved' : 'Moved'}</button>` : '') + '</div>' +
+      (k.startsWith('o:') ? payeeLink(k.slice(2), f) : ''); };
   return `<section class="card"><h2>${esc(monthName(cur, 'short'))} salary<span>${got ? `arrived ${shortDay(got._d)}` : `expected on day ${sal.day}`}</span></h2>` +
     `<div class="big"><b>SAR ${fmt(total * 100)}</b></div>${rows.map(line).join('')}` +
     `<div class="alloc"><span class="ic" aria-hidden="true">🎉</span><span class="nm"><b>Free to spend</b></span><span class="v ${free < 0 ? 'up' : ''}">SAR ${fmt(free * 100)}</span></div>` +
@@ -1415,6 +1418,25 @@ function salarySection() {
     (got ? '<p class="muted small">Payments found in your SMS tick themselves; tap Moved for the rest.</p>' : '') +
     `<button type="button" class="link" data-salary="edit">Change salary or split</button></section>`;
 }
+// Link a regular payment to who you actually pay (from this and last month's SMS): it then matches only them, every month.
+function payeeLink(name, f) {
+  const o = (state.settings?.allocations?.others || []).find(x => x.name === name), list = [...(state.plan?.payees || [])].sort((a, b) => (b.currency === o?.cur) - (a.currency === o?.cur));
+  if (!o || !list.length) return '';
+  const linked = list.find(p => p.match === o.match);
+  return `<details class="payee-link"><summary>${o.match ? `Linked to ${esc(linked?.merchant || o.match)} · change` : f ? 'Wrong person? Link it' : 'Link to who you pay'}</summary>` +
+    `<label>Who gets ${esc(name)}<select data-payee="${esc(name)}"><option value="" disabled ${o.match ? '' : 'selected'}>Choose…</option>` +
+    list.map(p => `<option value="${esc(p.match)}" ${p.match === o.match ? 'selected' : ''}>${esc(p.merchant)} · ${esc(p.currency)} ${fmt(Math.round(p.amount * 100))} · ${esc(shortDay(p.day))}</option>`).join('') +
+    (o.match ? '<option value="__none">Unlink (let the app guess)</option>' : '') + '</select></label></details>';
+}
+document.addEventListener('change', async e => {
+  const sel = e.target.closest('select[data-payee]');
+  if (!sel) return;
+  const a = state.settings?.allocations;
+  if (!a) return;
+  const match = sel.value === '__none' ? '' : sel.value;
+  await saveSetting('allocations', { ...a, others: (a.others || []).map(o => o.name === sel.dataset.payee ? { ...o, match } : o) });
+  state.plan = null; await loadPlan(); delete state.trail; toast(match ? `${sel.dataset.payee} linked.` : `${sel.dataset.payee} unlinked.`); render();
+});
 function optionsSection() {
   if (!state.settings?.salary) return '';
   const M = state.money, O = state.optionData, debts = (M?.holdings || []).filter(h => isDebt(h) && h.balance_now > 0);
@@ -1456,7 +1478,8 @@ document.addEventListener('click', async e => {
       const amount = num('sal-amt'), day = Math.min(31, Math.max(1, Math.round(num('sal-day')) || 1));
       if (!amount) { $('sal-amt').focus(); return; }
       const D = draft(), others = D.others.map(o => ({ name: o.name.trim().slice(0, 30), amount: +String(o.amount).replace(/[^\d.]/g, '') || 0, cur: o.cur === 'INR' ? 'INR' : 'SAR' }))
-        .filter(o => o.name && o.amount > 0);
+        .filter(o => o.name && o.amount > 0)
+        .map(o => ({ ...o, match: (state.settings?.allocations?.others || []).find(x => x.name === o.name)?.match || '' }));  // keep each payment's link
       t.disabled = true;
       await saveSetting('salary', { amount, day, currency: 'SAR' });
       await saveSetting('allocations', { ...Object.fromEntries(SPLIT_KEYS.map(k => [k, num(`al-${k}`)])), cur: D.cur, others });

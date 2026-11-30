@@ -510,9 +510,15 @@ class StoreMixin:
         server.store_sms(db, 'VM-IDFCFB', 'Rs.15,000.00 sent from your A/c XX1234 to LATHA on 03-11-26', '2026-11-03T10:00:00+05:30')
         server.store_sms(db, 'AlRajhi', 'Online Purchase\nAmount: SAR 75.00\nAt: CLAUDE.AI SUBSCRIPTION', '2026-11-04T10:00:00+03:00')
         found = server.found_payments(db, '2026-11')
-        self.assertEqual({k: (v['currency'], v['amount']) for k, v in found.items()},
-                         {'o:Parent one': ('INR', 15000.0), 'o:Parent two': ('INR', 15000.0), 'o:Claude': ('SAR', 75.0)})  # no maid SMS yet
-        self.assertNotEqual(found['o:Parent one']['id'], found['o:Parent two']['id'])
+        self.assertEqual({k: (v['currency'], v['amount']) for k, v in found.items()}, {'o:Claude': ('SAR', 75.0)})  # two ₹15,000 parents: not guessed
+        # Link each parent to their payee once (from the month's payees): from then on they match by it
+        self.assertEqual({p['match'] for p in server.payees(db, '2026-11')}, {'ravi', 'latha', 'claude.ai subscription'})
+        others[0]['match'], others[1]['match'] = 'latha', 'ravi'
+        db.run("UPDATE settings SET value = :v WHERE key = 'allocations'", v=json.dumps({'others': others}))
+        found = server.found_payments(db, '2026-11')
+        self.assertEqual((found['o:Parent one']['merchant'], found['o:Parent two']['merchant']), ('LATHA', 'RAVI'))
+        flows = {(f['from'], f['to']) for f in server.trail(db)['flows']}
+        self.assertTrue({('IDFCFB · Account •1234', 'Parent one'), ('IDFCFB · Account •1234', 'Parent two')} <= flows, flows)
 
     def test_iphone_transfer_in_joins_the_phones_card(self):
         db = self.db
