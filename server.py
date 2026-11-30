@@ -1451,7 +1451,28 @@ def plan_month(db, month):
     y, m = map(int, month.split('-'))
     previous = f'{y - (m == 1):04d}-{(m - 2) % 12 + 1:02d}'
     rows = lambda mo: db.run('SELECT * FROM plan_actions WHERE month = :m ORDER BY at', m=mo)
-    return {'month': month, 'actions': rows(month), 'previous_month': previous, 'previous': rows(previous)}
+    return {'month': month, 'actions': rows(month), 'previous_month': previous, 'previous': rows(previous), 'found': found_payments(db, month)}
+
+
+def found_payments(db, month, every=None):
+    """Your regular payments (Plan: parents, maid, subscriptions…) found in the month's SMS, so they mark themselves
+    moved: {'o:<name>': the transaction}. A debit naming the payment (a word of 4+ letters in its merchant) at about
+    its amount, or in another currency, wins; then one at its amount (within 2%) in its currency. Each SMS counts once."""
+    saved = db.run("SELECT value FROM settings WHERE key = 'allocations'")
+    others = json.loads(saved[0]['value']).get('others') or [] if saved else []
+    every = transactions(db) if every is None else every
+    out_ = [t for t in every if t['received_at'][:7] == month and t['direction'] == 'debit' and t['category'] not in (IGNORED, OWN_TRANSFER)]
+    used, found = set(), {}
+    near = lambda t, o, tol: t['currency'] == (o.get('cur') or 'SAR') and abs(t['amount'] - float(o.get('amount') or 0)) <= float(o.get('amount') or 0) * tol
+    named = lambda t, o: any(w in (t['merchant'] or '').lower() for w in re.findall(r'[^\W\d_]{4,}', o.get('name', '').lower()))
+    for test in (lambda t, o: named(t, o) and (near(t, o, .3) or t['currency'] != (o.get('cur') or 'SAR')), lambda t, o: near(t, o, .02)):
+        for o in others:
+            key = f"o:{o.get('name')}"
+            t = key not in found and next((t for t in out_ if t['id'] not in used and test(t, o)), None)
+            if t:
+                used.add(t['id'])
+                found[key] = {k: t[k] for k in ('id', 'amount', 'currency', 'merchant', 'received_at')}
+    return found
 
 
 def save_action(db, a):

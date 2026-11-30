@@ -491,6 +491,19 @@ class StoreMixin:
         db.reread_amounts()  # stored before this fix: now Ignored, and out of the balances
         self.assertEqual([b['account'] for b in server.balances(server.transactions(db))], ['HDFCBK · Account •1234'])
 
+    def test_regular_payments_find_their_sms(self):
+        db = self.db
+        others = [{'name': 'Parent one', 'amount': 15000, 'cur': 'INR'}, {'name': 'Parent two', 'amount': 15000, 'cur': 'INR'},
+                  {'name': 'Claude', 'amount': 2000, 'cur': 'INR'}, {'name': 'Maid', 'amount': 1000, 'cur': 'SAR'}]
+        db.run("INSERT INTO settings (key, value) VALUES ('allocations', :v)", v=json.dumps({'others': others}))
+        server.store_sms(db, 'VM-IDFCFB', 'Rs.15,000.00 sent from your A/c XX1234 to RAVI on 02-11-26', '2026-11-02T10:00:00+05:30')
+        server.store_sms(db, 'VM-IDFCFB', 'Rs.15,000.00 sent from your A/c XX1234 to LATHA on 03-11-26', '2026-11-03T10:00:00+05:30')
+        server.store_sms(db, 'AlRajhi', 'Online Purchase\nAmount: SAR 75.00\nAt: CLAUDE.AI SUBSCRIPTION', '2026-11-04T10:00:00+03:00')
+        found = server.found_payments(db, '2026-11')
+        self.assertEqual({k: (v['currency'], v['amount']) for k, v in found.items()},
+                         {'o:Parent one': ('INR', 15000.0), 'o:Parent two': ('INR', 15000.0), 'o:Claude': ('SAR', 75.0)})  # no maid SMS yet
+        self.assertNotEqual(found['o:Parent one']['id'], found['o:Parent two']['id'])
+
     def test_iphone_transfer_in_joins_the_phones_card(self):
         db = self.db
         server.save_account(db, '', 'D360 card 0785', 'SAR', balance=Decimal('861.00'))  # typed now; the SMS below come after

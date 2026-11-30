@@ -1399,16 +1399,20 @@ function salarySection() {
     ...sp.others.map(o => [`o:${o.name}`, '💝', o.name, o.amount, o.cur === 'INR' ? o.entered : null]),
     ['extra', '🎯', `Extra toward debt${opt ? ` (${opt.label})` : ''}`, extra, null], ['savings', '🏦', 'Savings', sp.savings, inr('savings')]];
   const free = total - rows.reduce((a, r) => a + r[3], 0);
-  const line = ([k, ic, name, amt, rs]) => { const done = act('alloc', k)?.status === 'done';
-    const note = rs != null ? `${rupees(rs * 100)}${k === 'emis' ? ', taken automatically' : ''}` : k === 'emis' ? `≈ ${rupees(Math.round(amt * 100 * state.rate))}, taken automatically` : '';
+  // Found by itself: a payment's SMS this month (the server matches name or amount), and the EMIs once every loan is paid
+  const loanRows = state.money ? liabBoard(cur).filter(r => r.h.kind === 'loan' && r.h.emi_minor && r.h.balance_now > 0) : [];
+  const seen = k => k === 'emis' ? loanRows.length && loanRows.every(r => r.st === 'paid') && { emis: true } : state.plan?.found?.[k];
+  const line = ([k, ic, name, amt, rs]) => { const f = seen(k), done = act('alloc', k)?.status === 'done' || !!f;
+    const proof = f?.emis ? 'all loans paid this month' : f ? `found: ${f.currency} ${fmt(Math.round(f.amount * 100))}${f.merchant ? ` to ${f.merchant}` : ''} · ${shortDay(f.received_at.slice(0, 10))}` : '';
+    const note = proof || (rs != null ? `${rupees(rs * 100)}${k === 'emis' ? ', taken automatically' : ''}` : k === 'emis' ? `≈ ${rupees(Math.round(amt * 100 * state.rate))}, taken automatically` : '');
     return `<div class="alloc${done ? ' done' : ''}"><span class="ic" aria-hidden="true">${ic}</span><span class="nm"><b>${esc(name)}</b>` +
       `${note ? `<small>${note}</small>` : ''}</span><span class="v">SAR ${fmt(amt * 100)}</span>` +
-      (got && amt > 0 ? `<button type="button" class="${done ? 'link' : 'btn small'}" data-alloc="${k}" data-amt="${amt}">${done ? '✓ Moved' : 'Moved'}</button>` : '') + '</div>'; };
+      (f ? '<span class="link" aria-label="Found in your SMS">✓ Found</span>' : got && amt > 0 ? `<button type="button" class="${done ? 'link' : 'btn small'}" data-alloc="${k}" data-amt="${amt}">${done ? '✓ Moved' : 'Moved'}</button>` : '') + '</div>'; };
   return `<section class="card"><h2>${esc(monthName(cur, 'short'))} salary<span>${got ? `arrived ${shortDay(got._d)}` : `expected on day ${sal.day}`}</span></h2>` +
     `<div class="big"><b>SAR ${fmt(total * 100)}</b></div>${rows.map(line).join('')}` +
     `<div class="alloc"><span class="ic" aria-hidden="true">🎉</span><span class="nm"><b>Free to spend</b></span><span class="v ${free < 0 ? 'up' : ''}">SAR ${fmt(free * 100)}</span></div>` +
     (free < 0 ? '<p class="small up">The split is more than the salary: lower living expenses, savings or the debt option.</p>' : '') +
-    (got ? '<p class="muted small">Tap Moved as you send each part where it goes.</p>' : '') +
+    (got ? '<p class="muted small">Payments found in your SMS tick themselves; tap Moved for the rest.</p>' : '') +
     `<button type="button" class="link" data-salary="edit">Change salary or split</button></section>`;
 }
 function optionsSection() {
