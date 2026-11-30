@@ -1403,7 +1403,7 @@ function salarySection() {
   const free = total - rows.reduce((a, r) => a + r[3], 0);
   // Found by itself: a payment's SMS this month (the server matches name or amount), and the EMIs once every loan is paid
   const loanRows = state.money ? liabBoard(cur).filter(r => r.h.kind === 'loan' && r.h.emi_minor && r.h.balance_now > 0) : [];
-  const seen = k => k === 'emis' ? loanRows.length && loanRows.every(r => r.st === 'paid') && { emis: true } : state.plan?.found?.[k];
+  const seen = k => k === 'emis' ? loanRows.length && loanRows.every(r => r.st === 'paid') && { emis: true } : state.plan?.found?.[`o:${k.slice(2).trim()}`];  // the server trims names ('Silpa ' saved with a keyboard's trailing space)
   const line = ([k, ic, name, amt, rs]) => { const f = seen(k), done = act('alloc', k)?.status === 'done' || !!f;
     const proof = f?.emis ? 'all loans paid this month' : f ? `found: ${f.currency} ${fmt(Math.round(f.amount * 100))}${f.merchant ? ` to ${f.merchant}` : ''} · ${shortDay(f.received_at.slice(0, 10))}` : '';
     const note = proof || (rs != null ? `${rupees(rs * 100)}${k === 'emis' ? ', taken automatically' : ''}` : k === 'emis' ? `≈ ${rupees(Math.round(amt * 100 * state.rate))}, taken automatically` : '');
