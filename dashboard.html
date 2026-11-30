@@ -1433,9 +1433,15 @@ document.addEventListener('change', async e => {
   if (!sel) return;
   const a = state.settings?.allocations;
   if (!a) return;
-  const match = sel.value === '__none' ? '' : sel.value;
-  await saveSetting('allocations', { ...a, others: (a.others || []).map(o => o.name === sel.dataset.payee ? { ...o, match } : o) });
-  state.plan = null; await loadPlan(); delete state.trail; toast(match ? `${sel.dataset.payee} linked.` : `${sel.dataset.payee} unlinked.`); render();
+  const match = sel.value === '__none' ? '' : sel.value, name = sel.dataset.payee;
+  let others = (a.others || []).map(o => o.name === name ? { ...o, match } : o);
+  // Linking also takes the amount and currency from that payee's latest transfer, shared equally by every payment
+  // linked to the same payee (one ₹30,000 transfer for two parents: ₹15,000 each).
+  const p = match && (state.plan?.payees || []).find(x => x.match === match), group = others.filter(o => o.match && o.match === match);
+  if (p) others = others.map(o => o.match === match ? { ...o, amount: Math.round(p.amount / group.length * 100) / 100, cur: p.currency } : o);
+  await saveSetting('allocations', { ...a, others });
+  state.plan = null; await loadPlan(); delete state.trail;
+  toast(p ? `${group.map(o => o.name).join(' & ')} linked: ${p.currency} ${fmt(Math.round(p.amount / group.length * 100))}${group.length > 1 ? ' each' : ''} a month.` : `${name} unlinked.`); render();
 });
 function optionsSection() {
   if (!state.settings?.salary) return '';
