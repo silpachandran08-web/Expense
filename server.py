@@ -1477,23 +1477,25 @@ def regular_payments(db):
 
 
 def payee(t, regular):
-    """(name, why) of the regular payment a debit went to, or None. In order: the payee you linked it to; a category
+    """(name, why, [names]) of the regular payment(s) a debit went to, or None. In order: the payee you linked it to; a category
     you gave it with that name; the payment's name in the merchant at about its amount (or in another currency); its
     exact amount, only when no other payment has that amount (three ₹15,000 payments to parents aren't guessed)."""
-    m = (t['merchant'] or '').lower()
-    for o in regular:
-        if o['match'] and m == o['match']:
-            return o['name'], f"you linked {t['merchant']} to {o['name']}"
+    m = ' '.join((t['merchant'] or '').lower().split())
+    # One transfer can pay several payments you linked to the same person ('V B MOHAN' for two parents): all of them.
+    group = [o['name'] for o in regular if o['match'] and m == ' '.join(o['match'].split())]
+    if group:
+        label = ' & '.join(group)
+        return label, f"you linked {t['merchant']} to {label}", group
     for o in regular:
         if t['category'].lower() == o['name'].lower():
-            return o['name'], f"you marked it {o['name']}"
+            return o['name'], f"you marked it {o['name']}", [o['name']]
     near = lambda o, tol: t['currency'] == o['cur'] and abs(t['amount'] - o['amount']) <= o['amount'] * tol
     for o in regular:
         if not o['match'] and any(w in m for w in re.findall(r'[^\W\d_]{4,}', o['name'].lower())) and (near(o, .3) or t['currency'] != o['cur']):
-            return o['name'], f"its name has {o['name']}"
+            return o['name'], f"its name has {o['name']}", [o['name']]
     same = [o for o in regular if near(o, .02)]
     if len(same) == 1 and not same[0]['match'] and not t['fixed']:
-        return same[0]['name'], f"exactly your monthly {same[0]['name']} payment"
+        return same[0]['name'], f"exactly your monthly {same[0]['name']} payment", [same[0]['name']]
     return None
 
 
@@ -1505,9 +1507,9 @@ def found_payments(db, month, every=None):
     out_ = [t for t in every if t['received_at'][:7] == month and t['direction'] == 'debit' and t['category'] not in (IGNORED, OWN_TRANSFER)]
     found = {}
     for t in reversed(out_):  # oldest first
-        p = payee(t, regular)
-        if p and f'o:{p[0]}' not in found:
-            found[f'o:{p[0]}'] = {**{k: t[k] for k in ('id', 'amount', 'currency', 'merchant', 'received_at')}, 'why': p[1]}
+        for name in (payee(t, regular) or (None, None, []))[2]:
+            if f'o:{name}' not in found:
+                found[f'o:{name}'] = {k: t[k] for k in ('id', 'amount', 'currency', 'merchant', 'received_at')}
     return found
 
 
