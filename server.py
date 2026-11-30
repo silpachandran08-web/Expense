@@ -1482,7 +1482,8 @@ def payee(t, regular):
     exact amount, only when no other payment has that amount (three ₹15,000 payments to parents aren't guessed)."""
     m = ' '.join((t['merchant'] or '').lower().split())
     # One transfer can pay several payments you linked to the same person ('V B MOHAN' for two parents): all of them.
-    group = [o['name'] for o in regular if o['match'] and m == ' '.join(o['match'].split())]
+    # Linked by payee and currency: one person can get two payments ('Silpa' in ₹ from India, 'Silpa riyadh' in SAR).
+    group = [o['name'] for o in regular if o['match'] and m == ' '.join(o['match'].split()) and t['currency'] == o['cur']]
     if group:
         label = ' & '.join(group)
         return label, f"you linked {t['merchant']} to {label}", group
@@ -1490,9 +1491,9 @@ def payee(t, regular):
         if t['category'].lower() == o['name'].lower():
             return o['name'], f"you marked it {o['name']}", [o['name']]
     near = lambda o, tol: t['currency'] == o['cur'] and abs(t['amount'] - o['amount']) <= o['amount'] * tol
-    for o in regular:
-        if not o['match'] and any(w in m for w in re.findall(r'[^\W\d_]{4,}', o['name'].lower())) and (near(o, .3) or t['currency'] != o['cur']):
-            return o['name'], f"its name has {o['name']}", [o['name']]
+    named = [o for o in regular if not o['match'] and any(w in m for w in re.findall(r'[^\W\d_]{4,}', o['name'].lower()))]
+    for o in [o for o in named if near(o, .3)] + [o for o in named if t['currency'] != o['cur'] and not any(x['cur'] == t['currency'] for x in named)]:
+        return o['name'], f"its name has {o['name']}", [o['name']]
     same = [o for o in regular if near(o, .02)]
     if len(same) == 1 and not same[0]['match'] and not t['fixed']:
         return same[0]['name'], f"exactly your monthly {same[0]['name']} payment", [same[0]['name']]

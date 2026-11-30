@@ -1422,10 +1422,10 @@ function salarySection() {
 function payeeLink(name, f) {
   const o = (state.settings?.allocations?.others || []).find(x => x.name === name), list = [...(state.plan?.payees || [])].sort((a, b) => (b.currency === o?.cur) - (a.currency === o?.cur));
   if (!o || !list.length) return '';
-  const linked = list.find(p => p.match === o.match);
+  const key = p => `${p.match}|${p.currency}`, mine = `${o.match}|${o.cur}`, linked = list.find(p => key(p) === mine);
   return `<details class="payee-link"><summary>${o.match ? `Linked to ${esc(linked?.merchant || o.match)} · change` : f ? 'Wrong person? Link it' : 'Link to who you pay'}</summary>` +
     `<label>Who gets ${esc(name)}<select data-payee="${esc(name)}"><option value="" disabled ${o.match ? '' : 'selected'}>Choose…</option>` +
-    list.map(p => `<option value="${esc(p.match)}" ${p.match === o.match ? 'selected' : ''}>${esc(p.merchant)} · ${esc(p.currency)} ${fmt(Math.round(p.amount * 100))} · ${esc(shortDay(p.day))}</option>`).join('') +
+    list.map(p => `<option value="${esc(key(p))}" ${key(p) === mine ? 'selected' : ''}>${esc(p.merchant)} · ${esc(p.currency)} ${fmt(Math.round(p.amount * 100))} · ${esc(shortDay(p.day))}</option>`).join('') +
     (o.match ? '<option value="__none">Unlink (let the app guess)</option>' : '') + '</select></label></details>';
 }
 document.addEventListener('change', async e => {
@@ -1433,12 +1433,12 @@ document.addEventListener('change', async e => {
   if (!sel) return;
   const a = state.settings?.allocations;
   if (!a) return;
-  const match = sel.value === '__none' ? '' : sel.value, name = sel.dataset.payee;
-  let others = (a.others || []).map(o => o.name === name ? { ...o, match } : o);
+  const [match, cur] = sel.value === '__none' ? [''] : sel.value.split('|'), name = sel.dataset.payee;
+  let others = (a.others || []).map(o => o.name === name ? { ...o, match, ...(cur ? { cur } : {}) } : o);
   // Linking also takes the amount and currency from that payee's latest transfer, shared equally by every payment
   // linked to the same payee (one ₹30,000 transfer for two parents: ₹15,000 each).
-  const p = match && (state.plan?.payees || []).find(x => x.match === match), group = others.filter(o => o.match && o.match === match);
-  if (p) others = others.map(o => o.match === match ? { ...o, amount: Math.round(p.amount / group.length * 100) / 100, cur: p.currency } : o);
+  const p = match && (state.plan?.payees || []).find(x => x.match === match && x.currency === cur), group = others.filter(o => o.match && o.match === match && o.cur === cur);
+  if (p) others = others.map(o => o.match === match && o.cur === cur ? { ...o, amount: Math.round(p.amount / group.length * 100) / 100, cur: p.currency } : o);
   await saveSetting('allocations', { ...a, others });
   state.plan = null; await loadPlan(); delete state.trail;
   toast(p ? `${group.map(o => o.name).join(' & ')} linked: ${p.currency} ${fmt(Math.round(p.amount / group.length * 100))}${group.length > 1 ? ' each' : ''} a month.` : `${name} unlinked.`); render();

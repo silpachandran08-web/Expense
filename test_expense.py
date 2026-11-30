@@ -501,6 +501,18 @@ class StoreMixin:
         self.assertEqual({t['merchant']: t['category'] for t in server.transactions(db)},
                          {'ravi kumar': 'Own transfer', 'ravi kumar menon': 'Own transfer', 'anil kumar': 'Uncategorized'})
 
+    def test_one_person_two_payments_by_currency(self):
+        db = self.db
+        others = [{'name': 'Anju', 'amount': 15000, 'cur': 'INR'}, {'name': 'Anju riyadh', 'amount': 2500, 'cur': 'SAR'}]
+        db.run("INSERT INTO settings (key, value) VALUES ('allocations', :v)", v=json.dumps({'others': others}))
+        server.store_sms(db, 'VM-IDFCFB', 'Your A/c XX1234 debited by Rs. 16,500.00 on 27/11/26; ANJU RAJ credited. RRN 2.', '2026-11-27T11:00:00+05:30')
+        server.store_sms(db, 'D360', 'Outgoing Internal transfer: D360 Bank\nfrom: *1111\nAmount: SAR 2,000.00\nTo: ANJU RAJ\nIBAN: *2222', '2026-11-26T07:13:00+03:00')
+        pick = lambda: {k: v['currency'] for k, v in server.found_payments(db, '2026-11').items()}
+        self.assertEqual(pick(), {'o:Anju': 'INR', 'o:Anju riyadh': 'SAR'})  # by name, each in its own currency
+        others[0].update(match='anju raj'); others[1].update(match='anju raj')
+        db.run("UPDATE settings SET value = :v WHERE key = 'allocations'", v=json.dumps({'others': others}))
+        self.assertEqual(pick(), {'o:Anju': 'INR', 'o:Anju riyadh': 'SAR'})  # linked: payee and currency
+
     def test_regular_payments_find_their_sms(self):
         db = self.db
         others = [{'name': 'Parent one', 'amount': 15000, 'cur': 'INR'}, {'name': 'Parent two', 'amount': 15000, 'cur': 'INR'},
