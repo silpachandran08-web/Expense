@@ -391,6 +391,9 @@ def transactions(db, month=None, currency=None):
     saved = {r['merchant']: r['category'] for r in db.run('SELECT merchant, category FROM merchant_categories')}
     by_wording = {k: c for k, c in saved.items() if k.startswith(WORDING)}
     for_merchant = rule_finder({k: c for k, c in saved.items() if not k.startswith(WORDING)})
+    # A name you marked Own transfer ('harish mohan') covers its other spellings ('harish vilavankattil mohan'): 2 words in common.
+    own_names = [set(k.split()) for k, c in saved.items() if c == OWN_TRANSFER and not k.startswith(WORDING) and len(k.split()) >= 2]
+    you = lambda m: OWN_TRANSFER if any(len(n & set(m.lower().split())) >= 2 for n in own_names) else None
     overrides = {r['txn_id']: r['category'] for r in db.run('SELECT txn_id, category FROM txn_categories')}
     friends = {r['txn_id']: r for r in db.run('SELECT txn_id, friend, theirs_minor, settled FROM txn_friends')}
     peers = {r['txn_id']: r for r in db.run('SELECT * FROM peer_links WHERE blocked = 0')}
@@ -449,7 +452,7 @@ def transactions(db, month=None, currency=None):
             'friend': f['friend'] if f else '', 'theirs': theirs / 100, 'settled': bool(f and f['settled']),
             'peer': {'who': peers[r['id']]['who'], 'account': peers[r['id']]['their_account'], 'day': peers[r['id']]['their_day']} if r['id'] in peers else None,
             'category': overrides.get(r['id']) or (IGNORED if acct[r['id']] in removed else None) or (OWN_TRANSFER if r['id'] in own else None)
-                        or (merchant and for_merchant(merchant))
+                        or (merchant and (for_merchant(merchant) or you(merchant)))
                         or (not merchant and by_wording.get(wording(r['body'])))
                         or (r['id'] in peers and 'Family')
                         or (r['id'] not in own and is_pay(r) and not REFUND.search(r['body']) and 'Salary')

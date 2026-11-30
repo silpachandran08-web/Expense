@@ -491,6 +491,16 @@ class StoreMixin:
         db.reread_amounts()  # stored before this fix: now Ignored, and out of the balances
         self.assertEqual([b['account'] for b in server.balances(server.transactions(db))], ['HDFCBK · Account •1234'])
 
+    def test_own_transfer_name_covers_its_other_spellings(self):
+        db = self.db
+        one = server.store_sms(db, 'D360', 'International transfer\nAmount: INR 25,000.00 (SAR 992.06)\nTo: ravi kumar\nCountry:India', '2026-10-10T10:00:00+03:00')
+        server.store_sms(db, 'D360', 'International transfer\nAmount: INR 30,000.00 (SAR 1,190.48)\nTo: ravi kumar menon\nCountry:India', '2026-10-12T10:00:00+03:00')
+        server.store_sms(db, 'D360', 'International transfer\nAmount: INR 5,000.00 (SAR 198.41)\nTo: anil kumar\nCountry:India', '2026-10-13T10:00:00+03:00')
+        first = next(t for t in server.transactions(db) if t['merchant'] == 'ravi kumar')
+        server.set_category(db, first['id'], server.OWN_TRANSFER, True)
+        self.assertEqual({t['merchant']: t['category'] for t in server.transactions(db)},
+                         {'ravi kumar': 'Own transfer', 'ravi kumar menon': 'Own transfer', 'anil kumar': 'Uncategorized'})
+
     def test_regular_payments_find_their_sms(self):
         db = self.db
         others = [{'name': 'Parent one', 'amount': 15000, 'cur': 'INR'}, {'name': 'Parent two', 'amount': 15000, 'cur': 'INR'},
