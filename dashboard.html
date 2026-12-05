@@ -198,6 +198,35 @@
   .ms-keys i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
   .payee-link { margin: -4px 0 8px 44px; font-size: 13px; } .payee-link summary { cursor: pointer; color: var(--accent, #2563eb); padding: 6px 0; }
   .payee-link select { display: block; width: 100%; margin-top: 4px; min-height: 40px; }
+  /* Home: the header's colours drift for as long as the page is open (--clock keeps it going across redraws) */
+  .hd-head { position: relative; overflow: hidden; isolation: isolate; background: linear-gradient(115deg, #17204D 0%, #24348a 30%, #155e75 55%, #3b2a7a 80%, #17204D 100%); background-size: 320% 320%; }
+  .hd-head::before { content: ''; position: absolute; z-index: -1; width: 220px; height: 220px; right: -60px; top: -90px; border-radius: 50%;
+    background: radial-gradient(circle, rgb(110 231 183 / .35), transparent 65%); }
+  .hd-head::after { content: ''; position: absolute; z-index: -1; width: 180px; height: 180px; left: -50px; bottom: -110px; border-radius: 50%;
+    background: radial-gradient(circle, rgb(165 180 252 / .4), transparent 65%); }
+  .motion .hd-head { animation: hd-drift 16s ease-in-out var(--clock, 0s) infinite; }
+  .motion .hd-head::before { animation: hd-float 11s ease-in-out var(--clock, 0s) infinite alternate; }
+  .motion .hd-head::after { animation: hd-float 13s ease-in-out var(--clock, 0s) infinite alternate-reverse; }
+  @keyframes hd-drift { 0%, 100% { background-position: 0% 40%; } 50% { background-position: 100% 60%; } }
+  @keyframes hd-float { from { transform: translate(0, 0) scale(1); } to { transform: translate(-70px, 40px) scale(1.25); } }
+  .ms-big small { font-size: 15px; font-weight: 600; opacity: .75; margin-right: 2px; }
+  .hd-card { background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 10px 12px 4px; overflow: hidden; touch-action: pan-y; }
+  .hd-nav { display: flex; align-items: center; gap: 6px; }
+  .hd-go { width: 44px; height: 44px; flex: none; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text); font-size: 22px; line-height: 1; cursor: pointer; transition: transform .15s, background .15s; }
+  .hd-go:active:not(:disabled) { transform: scale(.88); } .hd-go:disabled { opacity: .3; cursor: default; }
+  .hd-when { flex: 1; display: grid; justify-items: center; text-align: center; } .hd-when b { font-size: 17px; display: inline-flex; align-items: center; gap: 7px; } .hd-when small { color: var(--text-2); font-size: 12px; }
+  .hd-live { width: 8px; height: 8px; border-radius: 50%; background: var(--good); box-shadow: 0 0 0 0 rgb(18 163 122 / .5); }
+  .motion .hd-live { animation: hd-pulse 1.8s ease-out var(--clock, 0s) infinite; }
+  @keyframes hd-pulse { 70% { box-shadow: 0 0 0 9px rgb(18 163 122 / 0); } 100% { box-shadow: 0 0 0 0 rgb(18 163 122 / 0); } }
+  .hd-sum { display: flex; align-items: baseline; gap: 8px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+  .hd-sum span { color: var(--text-2); font-size: 13px; } .hd-sum b { font-size: 24px; font-variant-numeric: tabular-nums; } .hd-sum small { margin-left: auto; color: var(--text-2); font-size: 12px; }
+  .hd-list { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+  .hd-none { color: var(--text-2); font-size: 14px; text-align: center; padding: 28px 8px; margin: 0; }
+  .motion .hd-in-l { animation: hd-in-l .34s cubic-bezier(.2, .8, .2, 1); } .motion .hd-in-r { animation: hd-in-r .34s cubic-bezier(.2, .8, .2, 1); }
+  .motion .hd-in-l details, .motion .hd-in-r details { animation: hd-row .4s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(min(var(--i, 0), 10) * 35ms); }
+  .still .hd-in-l, .still .hd-in-r { animation: hd-fade .2s; }
+  @keyframes hd-in-l { from { opacity: 0; transform: translateX(-40px); } } @keyframes hd-in-r { from { opacity: 0; transform: translateX(40px); } }
+  @keyframes hd-row { from { opacity: 0; transform: translateY(10px); } } @keyframes hd-fade { from { opacity: 0; } }
   .ms-warn { display: block; background: var(--warn-soft); color: var(--warn); border-radius: 14px; padding: 12px 14px; font-size: 13px; font-weight: 600; text-decoration: none; }
   .ms-att { background: var(--warn-soft); border-radius: 14px; padding: 0 14px; font-size: 14px; }
   .ms-att summary { cursor: pointer; padding: 11px 0; font-weight: 600; color: var(--warn); }
@@ -2263,36 +2292,65 @@ const usernameCard = () => state.me?.email && !state.me.username ? '<section cla
   '<button class="btn">Save</button></form></section>' : '';
 // Home, one screen: this month's salary and where it goes, "Can I buy it?", what's coming up, health and debt-free.
 // Everything else is one tap away (Insights keeps the full overview).
+// Home, one screen: this month's total, then one day at a time (today first) with its total and every transaction.
+// ‹ › or a swipe moves between days; the day's list scrolls inside its card, the page doesn't.
 function overview(rt, P, X) {
   const td = today(), m = td.slice(0, 7), me = state.me, name = me?.username || (me?.email || '').split('@')[0];
-  const T = totals(X.cur);  // no salary on Home: it's on Insights
-  const tdS = totals(state.all.filter(t => t._d === td)).spent, days = Math.max(1, +td.slice(8));
-  const head = `<section class="ms-head"><div class="ms-top"><span>${name ? `Hi ${esc(name)} · ` : ''}${esc(monthName(m, 'long').split(' ')[0])}</span><a class="ms-link" href="#/insights?p=this">Insights ›</a></div>` +
-    `<span class="ms-sub">Spent this month</span><b class="ms-big">${esc(state.currency)} ${Math.round(T.spent / 100).toLocaleString('en')}</b>` +
-    `<div class="ms-keys"><span>Today · ${esc(state.currency)} ${Math.round(tdS / 100).toLocaleString('en')}</span><span>Daily avg · ${esc(state.currency)} ${Math.round(T.spent / days / 100).toLocaleString('en')}</span></div></section>`;
-  const buy = '<form class="ms-buy"><label for="ms-q" class="sr-only">Can I buy it?</label><div><input id="ms-q" name="q" autocomplete="off" placeholder="Can I buy it? e.g. iPhone 4000"><button class="btn">Check</button></div></form>';
-  // Coming up: each debt's next due day (overdue first)
-  const ev = [];
-  for (const r of state.money ? liabBoard(m) : []) {
-    if (!r.h.emi_minor || !r.h.due_day || r.h.balance_now <= 0) continue;
-    const next = r.st === 'due' || r.st === 'late' ? r.dueOn : `${addM(m, 1)}-${pad(Math.min(r.h.due_day, daysIn(addM(m, 1))))}`;
-    ev.push({ d: next, late: r.st === 'late', title: r.h.name, sub: r.st === 'late' ? r.text : r.h.kind === 'card' ? 'Card bill' : r.h.auto ? 'Auto-debit' : 'EMI',
-              amount: (c => r.h.currency === 'INR' ? rupees(c).replace(/\.\d\d$/, '') : `${r.h.currency} ${Math.round(c / 100).toLocaleString('en')}`)(r.st === 'late' || r.st === 'due' ? r.left || r.h.emi_minor : r.h.emi_minor) });
-  }
-  ev.sort((a, b) => (b.late - a.late) || a.d.localeCompare(b.d));
-  const mon = d => new Date(d + 'T00:00').toLocaleDateString('en-GB', { month: 'short' });
-  const coming = `<section class="ms-coming"><h2>Coming up <a href="#/liabilities?p=this">All ›</a></h2>` + (ev.slice(0, 3).map(e => `<div class="ms-ev${e.late ? ' late' : ''}"><span class="ms-date"><b>${+e.d.slice(8)}</b>${mon(e.d)}</span>` +
-    `<span class="ms-what"><b>${esc(e.title)}</b><small>${esc(e.sub)}</small></span><b class="${e.inc ? 'in' : ''}">${esc(e.amount)}</b></div>`).join('') || '<p class="muted small">Add your loans and cards on the Debt tab to see what’s due.</p>') + '</section>';
-  const H = state.money && health();
-  const tiles = `<div class="ms-tiles"><a href="#/health" class="ms-tile green"><span>Money health</span><b>${H?.score != null ? `${esc(H.rating)} · ${H.score}` : '–'}</b></a>` +
-    `<a href="#/plan" class="ms-tile blue"><span>Debt-free</span><b>${H?.P ? esc(whenMonths(H.P.months)) : '–'}</b></a></div>`;
-  // Everything that wants attention, folded into one line
+  const T = totals(state.all.filter(t => t._m === m)), days = Math.max(1, +td.slice(8));  // this month, whatever period was picked elsewhere
+  if (!state.homeDay || state.homeDay > td) state.homeDay = td;
+  const head = `<section class="ms-head hd-head"><div class="ms-top"><span>${name ? `Hi ${esc(name)} · ` : ''}${esc(monthName(m, 'long').split(' ')[0])}</span><a class="ms-link" href="#/insights?p=this">Insights ›</a></div>` +
+    `<span class="ms-sub">Spent this month</span><b class="ms-big"><small>${esc(state.currency)}</small> <span data-count="${T.spent}">${fmt(T.spent)}</span></b>` +
+    `<div class="ms-keys"><span>Daily avg · ${fmt(Math.round(T.spent / days))}</span><span>Received · ${fmt(T.received)}</span></div></section>`;
   const items = [...(state.money ? liabAlerts() : []).map(a => [a, '#/liabilities']), ...sharedNet().filter(n => n.owe > 0).map(n => [`You owe ${whoIs(n.email)} ${owed(n.owe, n.cur)}`, '#/friends']),
     ...emisDue().map(({ h, inDays }) => [`${inDays < 0 ? 'EMI overdue' : inDays ? `EMI due in ${plural(inDays, 'day')}` : 'EMI due today'} · ${h.name}`, '#/debt']),
     ...(state.sum.to_review.length ? [[`${plural(state.sum.to_review.length, 'transaction')} need a category`, '#/activity']] : [])];
   const attention = items.length ? `<details class="ms-att"><summary>${plural(items.length, 'thing')} need${items.length === 1 ? 's' : ''} attention</summary>` +
     items.map(([t, h]) => `<a href="${h}">${esc(t)} ›</a>`).join('') + '</details>' : '';
-  return { html: usernameCard() + head + attention + buy + coming + tiles };
+  return { html: usernameCard() + head + attention + `<section class="hd-card" id="hd" aria-live="polite">${homeDay(state.homeDay)}</section>` };
+}
+function homeDay(d, cls = '') {
+  const td = today(), list = state.all.filter(t => t._d === d), T = totals(list);
+  const when = d === td ? 'Today' : dayLabel(d), date = new Date(d + 'T00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  return `<div class="hd-body ${cls}"><div class="hd-nav">` +
+    `<button type="button" class="hd-go" data-hd="-1" aria-label="Previous day" ${d <= (state.earliest || d) ? 'disabled' : ''}>‹</button>` +
+    `<span class="hd-when"><b>${d === td ? '<i class="hd-live" aria-hidden="true"></i>' : ''}${esc(when)}</b><small>${esc(when === 'Today' || when === 'Yesterday' ? date : date.split(' ').slice(1).join(' '))}</small></span>` +
+    `<button type="button" class="hd-go" data-hd="1" aria-label="Next day" ${d >= td ? 'disabled' : ''}>›</button></div>` +
+    `<div class="hd-sum"><span>Spent</span><b data-v="${T.spent}">${money(T.spent)}</b><small>${plural(list.length, 'transaction')}${T.received ? ` · +${fmt(T.received)} in` : ''}</small></div>` +
+    `<div class="hd-list">${list.map((t, i) => row(t).replace('<details ', `<details style="--i:${i}" `)).join('') ||
+      `<p class="hd-none">${d === td ? 'Nothing yet today. New SMS show up here within seconds.' : 'No transactions this day.'}</p>`}</div></div>`;
+}
+// The day's list takes the rest of the screen above the tab bar, so the page itself never scrolls.
+function fitHome() {
+  const l = document.querySelector('#hd .hd-list');
+  if (!l) return;
+  l.style.maxHeight = Math.max(160, innerHeight - l.getBoundingClientRect().top - ($('tabs')?.offsetHeight || 0) - 14) + 'px';
+  const over = document.scrollingElement.scrollHeight - innerHeight;  // the page's own padding below the card
+  if (over > 0) l.style.maxHeight = Math.max(160, l.clientHeight - over) + 'px';
+}
+addEventListener('resize', fitHome);
+document.addEventListener('toggle', e => { if (e.target.matches?.('.ms-att')) fitHome(); }, true);
+function homeGo(step) {
+  const card = $('hd'), d = state.homeDay, next = fromNum(dayNum(d) + step);
+  if (!card || next > today() || (step < 0 && d <= (state.earliest || d))) return;
+  const was = +card.querySelector('.hd-sum b')?.dataset.v || 0;
+  state.homeDay = next;
+  card.innerHTML = homeDay(next, step < 0 ? 'hd-in-l' : 'hd-in-r');
+  fitHome();
+  // the day's total rolls from the last day's to this one's
+  const b = card.querySelector('.hd-sum b'), to = +b.dataset.v, t0 = performance.now();
+  if (smooth !== 'smooth' || was === to) return;
+  const tick = now => { const k = Math.min(1, (now - t0) / 450), e = 1 - (1 - k) ** 3; b.textContent = money(Math.round(was + (to - was) * e)); if (k < 1) requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
+document.addEventListener('click', e => { const g = e.target.closest('[data-hd]'); if (g) homeGo(+g.dataset.hd); });
+{ // swipe the day card: left = the next day, right = the day before
+  let x0 = null, y0 = 0;
+  document.addEventListener('touchstart', e => { x0 = e.target.closest('#hd') ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (x0 == null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) homeGo(dx < 0 ? 1 : -1);
+  }, { passive: true });
 }
 // This month's salary and how the plan splits it (EMIs, family, living, savings, free): on Insights.
 function salaryHeader() {
@@ -2670,6 +2728,7 @@ function render() {
   const ti = TABS.findIndex(([k]) => k === parent);
   $('tabs').style.setProperty('--t', ti); $('tabs').classList.toggle('notab', ti < 0);
   hudAttach();
+  if (rt.name === 'overview') fitHome();
   const animate = (changed || !render.hadData) && !!state.sum;  // with reduce motion on, CSS keeps it to a fade
   render.hadData = !!state.sum;
   $('view').classList.remove('anim');
